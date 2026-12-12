@@ -6,6 +6,7 @@ use App\Models\FieldSupervisor;
 use App\Models\KpAssignment;
 use App\Models\KpPlaceFieldSupervisor;
 use App\Models\KpPlaceSelection;
+use App\Models\KpPlaceQuota;
 use App\Models\Lecturer;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +14,44 @@ use Illuminate\Validation\ValidationException;
 
 class KpAssignmentService
 {
-    public function __construct(private readonly KpIntegrationOutboxService $outbox) {}
+    public function __construct(private readonly KpIntegrationOutboxService $outbox, private readonly KpPlaceSelectionService $selectionService) {}
+
+    public function correctPlace(User $actor, KpAssignment $assignment, KpPlaceQuota $quota, FieldSupervisor $fieldSupervisor, string $reason): KpAssignment
+    {
+        return DB::transaction(function () use ($actor, $assignment, $quota, $fieldSupervisor, $reason) {
+            $assignment = KpAssignment::query()->with(['place', 'selection'])->lockForUpdate()->findOrFail($assignment->id);
+            if (! in_array($assignment->status, ['aktif', 'berjalan', 'menunggu_pembimbing'], true)) {
+                throw ValidationException::withMessages(['assignment' => 'Hanya penempatan aktif yang dapat dikoreksi.']);
+            }
+            if (! $assignment->selection || $assignment->selection->status !== 'aktif' || $assignment->selection->kp_place_id !== $assignment->kp_place_id) {
+                throw ValidationException::withMessages(['assignment' => 'Pilihan tempat aktif tidak sesuai dengan penempatan. Hubungi admin sebelum koreksi.']);
+            }
+            if ($assignment->examRequest()->exists() || $assignment->exam()->exists() || $assignment->scores()->exists() || $assignment->finalScore()->exists()) {
+                throw ValidationException::withMessages(['assignment' => 'Sidang atau nilai sudah tercatat. Koreksi tempat memerlukan penanganan dokumen sidang oleh admin.']);
+            }
+            if ($quota->kp_place_id === $assignment->kp_place_id) {
+                throw ValidationException::withMessages(['kp_place_quota_id' => 'Pilih tempat KP yang berbeda.']);
+            }
+            $this->ensureFieldSupervisor($fieldSupervisor);
+
+            $oldPlace = $assignment->place;
+            $oldField = $assignment->field_supervisor_id;
+            $oldStatus = $assignment->status;
+            $quota->load('place');
+            $note = 'Koreksi tempat KP dari '.$oldPlace->name.' (ID '.$oldPlace->id.') ke '.$quota->place->name.' (ID '.$quota->kp_place_id.'). Alasan: '.$reason;
+            $newSelection = $this->selectionService->moveSelection($actor, $assignment->selection, $quota, $note, forAssignmentCorrection: true);
+            $assignment->update([
+                'kp_place_selection_id' => $newSelection->id,
+                'kp_place_id' => $newSelection->kp_place_id,
+                'field_supervisor_id' => $fieldSupervisor->id,
+                'status' => $assignment->status === 'menunggu_pembimbing' && $assignment->internal_supervisor_id ? 'aktif' : $assignment->status,
+            ]);
+            $this->syncPlaceFieldSupervisor($assignment, $fieldSupervisor, $actor);
+            $this->logAssignment($actor, $assignment, 'assignment_place_corrected', $oldStatus, $assignment->status, $assignment->internal_supervisor_id, $assignment->internal_supervisor_id, $oldField, $fieldSupervisor->id, $note);
+
+            return $assignment->fresh();
+        });
+    }
 
     public function createFromSelection(User $actor, KpPlaceSelection $selection, ?int $internalSupervisorId = null, ?int $fieldSupervisorId = null, ?string $note = null): KpAssignment
     {

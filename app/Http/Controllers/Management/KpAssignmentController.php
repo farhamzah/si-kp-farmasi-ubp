@@ -12,6 +12,7 @@ use App\Http\Requests\Management\UpdateKpAssignmentRequest;
 use App\Models\FieldSupervisor;
 use App\Models\KpAssignment;
 use App\Models\KpPlaceSelection;
+use App\Models\KpPlaceQuota;
 use App\Models\Lecturer;
 use App\Services\KpAssignmentReportService;
 use App\Services\KpAssignmentService;
@@ -127,7 +128,22 @@ class KpAssignmentController extends Controller
         return view('management.assignments.show', [
             'assignment' => $kpAssignment->load(['period', 'registration', 'selection', 'student.user', 'place', 'internalSupervisor.user', 'fieldSupervisor.user', 'logs.user']),
             'backUrl' => $this->safeAssignmentBackUrl(request('return_url')),
+            'correctionQuotas' => KpPlaceQuota::with('place')->where('kp_period_id', $kpAssignment->kp_period_id)->where('kp_place_id', '!=', $kpAssignment->kp_place_id)->where('is_open', true)->get()->filter(fn (KpPlaceQuota $quota) => $quota->remainingQuota() > 0),
+            'correctionFieldSupervisors' => FieldSupervisor::with('user')->where('status', 'active')->whereHas('user.roles', fn ($q) => $q->where('name', 'pembimbing_lapangan'))->get(),
         ]);
+    }
+
+    public function correctPlace(Request $request, KpAssignment $assignment, KpAssignmentService $service): RedirectResponse
+    {
+        abort_unless($request->user()->hasRole('koordinator_kp') && $request->session()->get('active_role') === 'koordinator_kp', 403);
+        $data = $request->validate([
+            'kp_place_quota_id' => ['required', 'integer', 'exists:kp_place_quotas,id'],
+            'field_supervisor_id' => ['required', 'integer', 'exists:field_supervisors,id'],
+            'reason' => ['required', 'string', 'min:10', 'max:1000'],
+        ]);
+        $service->correctPlace($request->user(), $assignment, KpPlaceQuota::findOrFail($data['kp_place_quota_id']), FieldSupervisor::findOrFail($data['field_supervisor_id']), $data['reason']);
+
+        return back()->with('status', 'Tempat KP berhasil dikoreksi. Logbook dan riwayat validasinya tetap tersimpan.');
     }
 
     public function edit(KpAssignment $kpAssignment): View

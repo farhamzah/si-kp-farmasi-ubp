@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Management;
 
+use App\Exports\KpTableReportExport;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Management\FinalizeScoreRequest;
 use App\Http\Requests\Management\UnlockScoreRequest;
@@ -20,6 +21,8 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use Maatwebsite\Excel\Facades\Excel;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class ScoreMonitoringController extends Controller
 {
@@ -37,12 +40,10 @@ class ScoreMonitoringController extends Controller
             $assessment->ensureDefaultComponents($selectedPeriod, $request->user());
         }
 
-        $assignmentQuery = KpAssignment::with(['period.assessmentComponents', 'student.user', 'place', 'internalSupervisor.user', 'fieldSupervisor.user', 'exam.examiner.user', 'exam.examiners.user', 'scores.component', 'finalScore'])
-            ->whereIn('status', ['aktif', 'berjalan', 'selesai'])
-            ->when($selectedPeriod, fn ($q) => $q->where('kp_period_id', $selectedPeriod->id));
+        $assignmentQuery = $this->studentAssignmentQuery($selectedPeriod);
 
         $studentCount = (clone $assignmentQuery)->count();
-        $assignmentQuery->when($section === 'students' && $request->filled('q'), fn ($q) => $q->whereHas('student', fn ($s) => $s->where('nim', 'like', "%{$request->q}%")->orWhereHas('user', fn ($u) => $u->where('name', 'like', "%{$request->q}%"))));
+        $this->filterStudentAssignments($assignmentQuery, $section === 'students' ? $request->input('q') : null);
         $assignments = $assignmentQuery
             ->latest()
             ->paginate(10)->withQueryString();
@@ -64,6 +65,46 @@ class ScoreMonitoringController extends Controller
             'pendingAssessors' => $pendingAssessors,
             'pendingAssessorCount' => $pendingAssessorCount,
             'mailDeliveryEnabled' => $this->mailDeliveryEnabled(),
+        ]);
+    }
+
+    public function studentPreview(Request $request, KpAssessmentService $assessment): View
+    {
+        return view('management.scores.student-preview', $this->studentReportData($request, $assessment) + [
+            'printMode' => $request->boolean('print'),
+        ]);
+    }
+
+    public function studentDownload(string $format, Request $request, KpAssessmentService $assessment): Response|BinaryFileResponse
+    {
+        abort_unless(in_array($format, ['pdf', 'excel'], true), 404);
+
+        $data = $this->studentReportData($request, $assessment);
+        $filename = 'monitoring-nilai-kp-'.str($data['period']?->name ?? 'semua-periode')->slug().'-'.now()->format('Ymd-His');
+
+        if ($format === 'excel') {
+            $rows = $data['rows']->map(fn (array $row) => [
+                'No' => $row['number'],
+                'Mahasiswa' => $row['student'],
+                'NIM' => $row['nim'],
+                'Tempat KP' => $row['place'],
+                'Kelengkapan (%)' => $row['completion'],
+                'Nilai Akhir' => $row['final_score'] ?? '-',
+                'Status' => $row['status'],
+            ]);
+
+            return Excel::download(new KpTableReportExport('Monitoring Nilai KP', $data['filters'], $rows, [
+                'No' => '', 'Mahasiswa' => '', 'NIM' => '', 'Tempat KP' => '', 'Kelengkapan (%)' => '', 'Nilai Akhir' => '', 'Status' => '',
+            ]), $filename.'.xlsx');
+        }
+
+        $pdf = Pdf::loadView('management.scores.student-pdf', $data)
+            ->setPaper('a4', 'landscape')
+            ->setOption(['defaultFont' => 'DejaVu Sans', 'dpi' => 120, 'isRemoteEnabled' => false]);
+
+        return response($pdf->output(), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'.pdf"',
         ]);
     }
 
@@ -312,6 +353,61 @@ class ScoreMonitoringController extends Controller
     private function mailDeliveryEnabled(): bool
     {
         return ! in_array(config('mail.default'), ['log', 'array'], true);
+    }
+
+    private function studentAssignmentQuery(?KpPeriod $period)
+    {
+        return KpAssignment::with(['period.assessmentComponents', 'student.user', 'place', 'internalSupervisor.user', 'fieldSupervisor.user', 'exam.examiner.user', 'exam.examiners.user', 'scores.component', 'finalScore'])
+            ->whereIn('status', ['aktif', 'berjalan', 'selesai'])
+            ->when($period, fn ($query) => $query->where('kp_period_id', $period->id));
+    }
+
+    private function filterStudentAssignments($query, ?string $search): void
+    {
+        if (filled($search)) {
+            $query->whereHas('student', fn ($student) => $student->where('nim', 'like', '%'.$search.'%')
+                ->orWhereHas('user', fn ($user) => $user->where('name', 'like', '%'.$search.'%')));
+        }
+    }
+
+    private function studentReportData(Request $request, KpAssessmentService $assessment): array
+    {
+        $period = $request->filled('period')
+            ? KpPeriod::find($request->integer('period'))
+            : KpPeriod::latest()->first();
+
+        if ($period) {
+            $assessment->ensureDefaultComponents($period, $request->user());
+        }
+
+        $query = $this->studentAssignmentQuery($period);
+        $this->filterStudentAssignments($query, $request->input('q'));
+
+        $rows = $query->latest()->get()->values()->map(function (KpAssignment $assignment, int $index): array {
+            $complete = $assignment->isAllRequiredScoresSubmitted();
+
+            return [
+                'number' => $index + 1,
+                'student' => $assignment->student->user->name,
+                'nim' => $assignment->student->nim,
+                'place' => $assignment->place->name,
+                'completion' => $assignment->scoresCompletionPercentage(),
+                'completion_label' => $complete ? 'Lengkap' : 'Belum lengkap',
+                'final_score' => $assignment->finalScore?->final_score,
+                'status' => $assignment->finalScore?->statusLabel() ?? 'Belum dihitung',
+            ];
+        });
+
+        return [
+            'period' => $period,
+            'rows' => $rows,
+            'query' => array_filter(['period' => $period?->id, 'q' => $request->input('q')]),
+            'filters' => [
+                'Periode' => $period?->name ?? 'Belum ada periode',
+                'Pencarian' => $request->filled('q') ? $request->string('q')->toString() : 'Semua mahasiswa',
+            ],
+            'logoSrc' => $this->fileDataUri(public_path('images/logo-ubp-karawang.png'), 'image/png'),
+        ];
     }
 
     private function pendingReportData(Request $request, KpAssessmentService $assessment, PendingScoreReminderService $reminders): array

@@ -6,6 +6,8 @@ use App\Models\FieldSupervisor;
 use App\Models\KpAssignment;
 use App\Models\KpDocument;
 use App\Models\KpDocumentRequirement;
+use App\Models\KpExamRequest;
+use App\Models\KpLogbook;
 use App\Models\KpPeriod;
 use App\Models\KpPlace;
 use App\Models\KpPlaceQuota;
@@ -128,6 +130,83 @@ class KpAssignmentAndSupervisorTest extends TestCase
         $assignment->refresh();
         $this->assertSame('aktif', $assignment->status);
         $this->assertDatabaseHas('kp_place_field_supervisors', ['kp_place_id' => $assignment->kp_place_id, 'field_supervisor_id' => $this->fieldSupervisor->id]);
+    }
+
+    public function test_coordinator_corrects_wrong_place_without_losing_logbook(): void
+    {
+        $assignment = $this->assignment($this->lecturer, $this->fieldSupervisor);
+        $oldSelection = $assignment->selection;
+        $oldQuota = $oldSelection->quota;
+        $logbook = KpLogbook::create([
+            'kp_assignment_id' => $assignment->id,
+            'activity_date' => today()->toDateString(),
+            'activity_title' => 'Pelayanan pasien',
+            'activity_description' => 'Kegiatan KP yang sudah dicatat.',
+            'status' => 'disetujui',
+            'validated_by' => $this->fieldUser->id,
+            'validated_at' => now(),
+        ]);
+        $place = KpPlace::create(['name' => 'Buana Care', 'type' => 'apotek', 'status' => 'aktif']);
+        $quota = KpPlaceQuota::create(['kp_period_id' => $assignment->kp_period_id, 'kp_place_id' => $place->id, 'quota' => 2, 'is_open' => true]);
+        $newFieldUser = $this->makeUser('buana-field@test.local', ['pembimbing_lapangan']);
+        $newField = FieldSupervisor::create(['user_id' => $newFieldUser->id, 'institution_name' => 'Buana Care', 'position' => 'Supervisor', 'status' => 'active']);
+
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->post('/management/kp-assignments/'.$assignment->id.'/correct-place', [
+                'kp_place_quota_id' => $quota->id,
+                'field_supervisor_id' => $newField->id,
+                'reason' => 'Penempatan awal salah input, KP dilaksanakan di Buana Care.',
+            ])->assertRedirect();
+
+        $assignment->refresh();
+        $this->assertSame($place->id, $assignment->kp_place_id);
+        $this->assertSame($newField->id, $assignment->field_supervisor_id);
+        $this->assertSame('aktif', $assignment->status);
+        $this->assertSame($quota->id, $assignment->selection->kp_place_quota_id);
+        $this->assertSame($oldSelection->id, $assignment->selection->moved_from_selection_id);
+        $this->assertSame('dipindahkan', $oldSelection->fresh()->status);
+        $this->assertSame(0, $oldQuota->filledCount());
+        $this->assertSame(1, $quota->filledCount());
+        $this->assertSame($assignment->id, $logbook->fresh()->kp_assignment_id);
+        $this->assertSame('disetujui', $logbook->fresh()->status);
+        $this->assertDatabaseHas('kp_assignment_logs', ['kp_assignment_id' => $assignment->id, 'action' => 'assignment_place_corrected']);
+    }
+
+    public function test_wrong_place_correction_rejects_non_coordinator_and_full_quota(): void
+    {
+        $assignment = $this->assignment($this->lecturer, $this->fieldSupervisor);
+        $place = KpPlace::create(['name' => 'Buana Care', 'type' => 'apotek', 'status' => 'aktif']);
+        $quota = KpPlaceQuota::create(['kp_period_id' => $assignment->kp_period_id, 'kp_place_id' => $place->id, 'quota' => 0, 'is_open' => true]);
+        $payload = ['kp_place_quota_id' => $quota->id, 'field_supervisor_id' => $this->fieldSupervisor->id, 'reason' => 'Koreksi tempat KP yang salah.'];
+
+        $this->actingAs($this->admin)->withSession(['active_role' => 'admin'])->post('/management/kp-assignments/'.$assignment->id.'/correct-place', $payload)->assertForbidden();
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])->post('/management/kp-assignments/'.$assignment->id.'/correct-place', $payload)->assertSessionHasErrors('kp_place_quota_id');
+        $this->assertSame($assignment->kp_place_id, $assignment->fresh()->kp_place_id);
+        $this->assertSame('aktif', $assignment->selection->fresh()->status);
+    }
+
+    public function test_wrong_place_correction_stops_after_exam_request_and_old_move_route_cannot_split_assignment(): void
+    {
+        $assignment = $this->assignment($this->lecturer, $this->fieldSupervisor);
+        $place = KpPlace::create(['name' => 'Buana Care', 'type' => 'apotek', 'status' => 'aktif']);
+        $quota = KpPlaceQuota::create(['kp_period_id' => $assignment->kp_period_id, 'kp_place_id' => $place->id, 'quota' => 2, 'is_open' => true]);
+
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->post('/management/place-selections/'.$assignment->kp_place_selection_id.'/move', [
+                'kp_place_quota_id' => $quota->id,
+                'reason' => 'Jalur lama tidak boleh memisahkan data.',
+            ])->assertSessionHasErrors('selection');
+
+        KpExamRequest::create(['kp_assignment_id' => $assignment->id, 'requested_by' => $this->mahasiswa->id, 'status' => 'draft']);
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->post('/management/kp-assignments/'.$assignment->id.'/correct-place', [
+                'kp_place_quota_id' => $quota->id,
+                'field_supervisor_id' => $this->fieldSupervisor->id,
+                'reason' => 'Penempatan awal salah input.',
+            ])->assertSessionHasErrors('assignment');
+
+        $this->assertSame($assignment->kp_place_id, $assignment->fresh()->kp_place_id);
+        $this->assertSame('aktif', $assignment->selection->fresh()->status);
     }
 
     public function test_student_and_supervisors_only_see_their_own_assignments_and_cancel_logs(): void

@@ -124,8 +124,13 @@ class PlaceSelectionMonitoringController extends Controller
         return back()->with('status', 'Pilihan tempat KP berhasil dibatalkan.');
     }
 
-    public function move(KpPlaceSelection $selection): View
+    public function move(KpPlaceSelection $selection): View|RedirectResponse
     {
+        if ($selection->assignment()->where('status', '!=', 'dibatalkan')->exists()) {
+            return redirect()->route('management.kp-assignments.show', $selection->assignment)
+                ->with('status', 'Pilihan ini sudah memiliki penempatan. Koreksi tempat dari Detail Penempatan KP.');
+        }
+
         return view('management.place-selections.move', [
             'selection' => $selection->load(['period', 'student.user', 'place']),
             'quotas' => KpPlaceQuota::with('place')

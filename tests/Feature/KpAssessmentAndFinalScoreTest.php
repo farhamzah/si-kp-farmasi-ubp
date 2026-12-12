@@ -270,6 +270,57 @@ class KpAssessmentAndFinalScoreTest extends TestCase
             ->assertDontSee($this->examinerUser->email);
     }
 
+    public function test_student_score_report_follows_filters_and_excludes_cancelled_assignments(): void
+    {
+        $this->mahasiswa->update(['name' => 'Dian Silvianti']);
+        KpFinalScore::create([
+            'kp_assignment_id' => $this->assignment->id,
+            'final_score' => 91.15,
+            'final_grade' => 'A',
+            'status' => 'calculated',
+            'calculated_at' => now(),
+        ]);
+        $otherUser = $this->makeUser('cancelled-score@test.local', ['mahasiswa']);
+        $otherUser->update(['name' => 'Dian Dibatalkan']);
+        $otherStudent = Student::create(['user_id' => $otherUser->id, 'nim' => '2210631231999', 'study_program' => 'Farmasi', 'semester' => 6, 'status' => 'active']);
+        $otherRegistration = KpRegistration::create(['kp_period_id' => $this->assignment->kp_period_id, 'student_id' => $otherStudent->id, 'status' => 'terverifikasi']);
+        KpAssignment::create([
+            'kp_period_id' => $this->assignment->kp_period_id,
+            'kp_registration_id' => $otherRegistration->id,
+            'student_id' => $otherStudent->id,
+            'kp_place_id' => $this->assignment->kp_place_id,
+            'status' => 'dibatalkan',
+            'assigned_by' => $this->admin->id,
+            'assigned_at' => now(),
+        ]);
+
+        $query = '?period='.$this->assignment->kp_period_id.'&q=Silvianti';
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/scores'.$query)
+            ->assertOk()
+            ->assertSee('management/scores/students/preview', false)
+            ->assertSee('Excel');
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/scores/students/preview'.$query)
+            ->assertOk()
+            ->assertSee('Dian Silvianti')
+            ->assertSee('91.15')
+            ->assertSee('Calculated')
+            ->assertDontSee('Dian Dibatalkan');
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/scores/students/download/pdf'.$query)
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertDownload();
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/scores/students/download/excel'.$query)
+            ->assertOk()
+            ->assertDownload();
+        $this->actingAs($this->mahasiswa)->withSession(['active_role' => 'mahasiswa'])
+            ->get('/management/scores/students/download/excel'.$query)
+            ->assertForbidden();
+    }
+
     public function test_pending_score_filters_distinguish_roles_and_exam_progress_in_screen_and_report(): void
     {
         $this->components();

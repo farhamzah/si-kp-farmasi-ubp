@@ -201,12 +201,15 @@ class KpPlaceSelectionService
         });
     }
 
-    public function moveSelection(User $admin, KpPlaceSelection $selection, KpPlaceQuota $newQuota, string $reason): KpPlaceSelection
+    public function moveSelection(User $admin, KpPlaceSelection $selection, KpPlaceQuota $newQuota, string $reason, bool $forAssignmentCorrection = false): KpPlaceSelection
     {
-        return DB::transaction(function () use ($admin, $selection, $newQuota, $reason) {
+        return DB::transaction(function () use ($admin, $selection, $newQuota, $reason, $forAssignmentCorrection) {
             $old = KpPlaceSelection::query()->lockForUpdate()->findOrFail($selection->id);
             if ($old->status !== 'aktif') {
                 throw ValidationException::withMessages(['selection' => 'Pilihan ini sudah tidak aktif.']);
+            }
+            if ($old->assignment()->where('status', '!=', 'dibatalkan')->exists() && ! $forAssignmentCorrection) {
+                throw ValidationException::withMessages(['selection' => 'Pilihan sudah memiliki penempatan. Koreksi tempat melalui Detail Penempatan KP.']);
             }
 
             $lockedQuota = KpPlaceQuota::query()->with('place')->lockForUpdate()->findOrFail($newQuota->id);

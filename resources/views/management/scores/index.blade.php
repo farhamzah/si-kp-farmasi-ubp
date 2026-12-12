@@ -167,6 +167,18 @@
 
     @if($activeSection === 'students')
         <section class="overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-slate-100">
+        @php
+            $studentReportQuery = array_filter(['period' => $selectedPeriod?->id, 'q' => $filters['q'] ?? null]);
+        @endphp
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+            <h3 class="text-base font-black text-slate-950">Nilai Mahasiswa</h3>
+            <div class="flex flex-wrap gap-2">
+                <a target="_blank" href="{{ route('management.scores.students.preview', $studentReportQuery) }}" class="inline-flex items-center rounded-lg border border-cyan-200 px-3 py-2 text-sm font-semibold text-cyan-700">Preview</a>
+                <a href="{{ route('management.scores.students.download', ['format' => 'pdf'] + $studentReportQuery) }}" class="inline-flex items-center rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700">PDF</a>
+                <a href="{{ route('management.scores.students.download', ['format' => 'excel'] + $studentReportQuery) }}" class="inline-flex items-center rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700">Excel</a>
+                <a target="_blank" href="{{ route('management.scores.students.preview', ['print' => 1] + $studentReportQuery) }}" class="inline-flex items-center rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700">Print</a>
+            </div>
+        </div>
         <div class="overflow-x-auto">
             <table class="min-w-full divide-y divide-slate-100 text-sm">
                 <thead class="bg-slate-50 text-left text-xs font-black uppercase tracking-widest text-slate-500">

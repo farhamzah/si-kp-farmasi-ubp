@@ -56,6 +56,42 @@
         </div>
     </section>
 
+    @if(auth()->user()->hasRole('koordinator_kp') && session('active_role') === 'koordinator_kp' && in_array($assignment->status, ['aktif', 'berjalan', 'menunggu_pembimbing'], true))
+    <section class="rounded-lg bg-white p-5 shadow-sm ring-1 ring-slate-200 xl:col-span-2">
+        <h3 class="text-base font-bold">Koreksi Tempat KP</h3>
+        @if($assignment->examRequest || $assignment->exam || $assignment->scores()->exists() || $assignment->finalScore)
+            <p class="mt-2 text-sm text-amber-800">Sidang atau nilai sudah tercatat. Hubungi admin untuk menangani dokumen sebelum tempat dikoreksi.</p>
+        @elseif($correctionQuotas->isEmpty())
+            <p class="mt-2 text-sm text-slate-600">Belum ada kuota terbuka pada tempat lain dalam periode ini.</p>
+        @else
+            <p class="mt-1 text-sm text-slate-600">Logbook yang sudah diisi tetap tersimpan. Pilih tempat sebenarnya dan pembimbing lapangan yang bertugas di sana.</p>
+            <form method="POST" action="{{ route('management.kp-assignments.correct-place', $assignment) }}" class="mt-4 grid gap-3 md:grid-cols-2" onsubmit="return confirm('Koreksi tempat KP dan pindahkan pilihan kuota? Logbook tetap tersimpan.')">
+                @csrf
+                <label class="text-sm font-semibold">Tempat KP sebenarnya
+                    <select name="kp_place_quota_id" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal">
+                        <option value="">Pilih tempat</option>
+                        @foreach($correctionQuotas as $quota)
+                            <option value="{{ $quota->id }}" @selected(old('kp_place_quota_id') == $quota->id)>{{ $quota->place->name }} - sisa {{ $quota->remainingQuota() }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="text-sm font-semibold">Pembimbing lapangan di tempat baru
+                    <select name="field_supervisor_id" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal">
+                        <option value="">Pilih pembimbing</option>
+                        @foreach($correctionFieldSupervisors as $supervisor)
+                            <option value="{{ $supervisor->id }}" @selected(old('field_supervisor_id') == $supervisor->id)>{{ field_supervisor_display_name($supervisor) }} - {{ $supervisor->institution_name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="text-sm font-semibold md:col-span-2">Alasan koreksi
+                    <textarea name="reason" rows="2" required minlength="10" maxlength="1000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal" placeholder="Contoh: penempatan awal salah, mahasiswa sebenarnya KP di tempat baru.">{{ old('reason') }}</textarea>
+                </label>
+                <button class="rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white md:justify-self-start">Simpan Koreksi Tempat</button>
+            </form>
+        @endif
+    </section>
+    @endif
+
     <section class="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-200">
         <h3 class="text-lg font-bold">Riwayat Log</h3>
         <div class="mt-4 space-y-2">
