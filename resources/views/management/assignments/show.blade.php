@@ -2,8 +2,12 @@
 @section('title','Detail Penempatan KP - '.config('app.name'))
 @section('page_title','Detail Penempatan KP')
 @section('content')
-@php($studentDisplay = app(\App\Services\KpMasterDataReadService::class)->getStudentDisplayData($assignment->student))
-@php($internalSupervisorDisplay = $assignment->internalSupervisor ? app(\App\Services\KpMasterDataReadService::class)->getLecturerDisplayData($assignment->internalSupervisor) : null)
+@php
+    $studentDisplay = app(\App\Services\KpMasterDataReadService::class)->getStudentDisplayData($assignment->student);
+    $internalSupervisorDisplay = $assignment->internalSupervisor
+        ? app(\App\Services\KpMasterDataReadService::class)->getLecturerDisplayData($assignment->internalSupervisor)
+        : null;
+@endphp
 <div class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
         <a href="{{ $backUrl }}" class="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:border-cyan-300 hover:text-cyan-700">
@@ -21,7 +25,7 @@
     @endif
     @if($assignment->status === 'dibatalkan')
         <div class="xl:col-span-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-            Penempatan ini sudah dibatalkan. Pembimbing dilepas dari penempatan, dan pilihan tempat terkait ikut dibatalkan bila masih aktif.
+            Penempatan ini sudah dibatalkan. Pembimbing dilepas dan pilihan tempat lama tidak aktif. Jika pembatalan terjadi karena tempat KP salah, koordinator dapat memulihkan penempatan yang sama di tempat sebenarnya.
         </div>
     @endif
 
@@ -55,6 +59,53 @@
             @endif
         </div>
     </section>
+
+    @if(auth()->user()->hasRole('koordinator_kp') && session('active_role') === 'koordinator_kp' && $assignment->status === 'dibatalkan')
+    @php
+        $lastCancellation = $assignment->logs->where('action', 'assignment_cancelled')->sortByDesc('id')->first();
+    @endphp
+    <section class="rounded-lg bg-white p-5 shadow-sm ring-1 ring-slate-200 xl:col-span-2">
+        <h3 class="text-base font-bold">Pulihkan di Tempat KP yang Benar</h3>
+        @if($assignment->examRequest || $assignment->exam || $assignment->scores()->exists() || $assignment->finalScore)
+            <p class="mt-2 text-sm text-amber-800">Sidang atau nilai sudah tercatat. Pemulihan memerlukan pemeriksaan admin.</p>
+        @elseif($correctionQuotas->isEmpty())
+            <p class="mt-2 text-sm text-slate-600">Belum ada kuota terbuka pada tempat lain dalam periode ini.</p>
+        @else
+            <p class="mt-1 text-sm text-slate-600">Gunakan penempatan yang sama agar logbook dan riwayat validasinya tetap terhubung. Pilihan lama tetap tercatat sebagai dibatalkan.</p>
+            <form method="POST" action="{{ route('management.kp-assignments.restore-at-place', $assignment) }}" class="mt-4 grid gap-3 md:grid-cols-2" onsubmit="return confirm('Pulihkan penempatan lama di tempat KP yang benar? Logbook tetap tersimpan.')">
+                @csrf
+                <label class="text-sm font-semibold">Tempat KP sebenarnya
+                    <select name="kp_place_quota_id" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal">
+                        <option value="">Pilih tempat</option>
+                        @foreach($correctionQuotas as $quota)
+                            <option value="{{ $quota->id }}" @selected(old('kp_place_quota_id') == $quota->id)>{{ $quota->place->name }} - sisa {{ $quota->remainingQuota() }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="text-sm font-semibold">Pembimbing dalam
+                    <select name="internal_supervisor_id" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal">
+                        <option value="">Pilih pembimbing</option>
+                        @foreach($restorationLecturers as $lecturer)
+                            <option value="{{ $lecturer->id }}" @selected(old('internal_supervisor_id', $lastCancellation?->old_internal_supervisor_id) == $lecturer->id)>{{ $lecturer->user?->name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="text-sm font-semibold">Pembimbing lapangan di tempat baru
+                    <select name="field_supervisor_id" required class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal">
+                        <option value="">Pilih pembimbing</option>
+                        @foreach($correctionFieldSupervisors as $supervisor)
+                            <option value="{{ $supervisor->id }}" @selected(old('field_supervisor_id') == $supervisor->id)>{{ field_supervisor_display_name($supervisor) }} - {{ $supervisor->institution_name }}</option>
+                        @endforeach
+                    </select>
+                </label>
+                <label class="text-sm font-semibold md:col-span-2">Alasan pemulihan
+                    <textarea name="reason" rows="2" required minlength="10" maxlength="1000" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal" placeholder="Contoh: penempatan RSUD dibatalkan karena mahasiswa sebenarnya KP di Buana Care.">{{ old('reason') }}</textarea>
+                </label>
+                <button class="rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white md:justify-self-start">Pulihkan Penempatan</button>
+            </form>
+        @endif
+    </section>
+    @endif
 
     @if(auth()->user()->hasRole('koordinator_kp') && session('active_role') === 'koordinator_kp' && in_array($assignment->status, ['aktif', 'berjalan', 'menunggu_pembimbing'], true))
     <section class="rounded-lg bg-white p-5 shadow-sm ring-1 ring-slate-200 xl:col-span-2">

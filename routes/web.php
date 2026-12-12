@@ -172,6 +172,7 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('internal-supervisor-workload/download/{format}', [InternalSupervisorWorkloadReportController::class, 'download'])->name('internal-supervisor-workload.download');
             Route::resource('kp-assignments', KpAssignmentController::class)->except(['destroy']);
             Route::post('kp-assignments/{assignment}/correct-place', [KpAssignmentController::class, 'correctPlace'])->name('kp-assignments.correct-place');
+            Route::post('kp-assignments/{assignment}/restore-at-place', [KpAssignmentController::class, 'restoreAtPlace'])->name('kp-assignments.restore-at-place');
             Route::post('kp-assignments/{assignment}/assign-internal-supervisor', [KpAssignmentController::class, 'assignInternalSupervisor'])->name('kp-assignments.assign-internal-supervisor');
             Route::post('kp-assignments/{assignment}/assign-field-supervisor', [KpAssignmentController::class, 'assignFieldSupervisor'])->name('kp-assignments.assign-field-supervisor');
             Route::post('kp-assignments/{assignment}/cancel', [KpAssignmentController::class, 'cancel'])->name('kp-assignments.cancel');

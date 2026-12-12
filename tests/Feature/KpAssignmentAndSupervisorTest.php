@@ -209,6 +209,95 @@ class KpAssignmentAndSupervisorTest extends TestCase
         $this->assertSame('aktif', $assignment->selection->fresh()->status);
     }
 
+    public function test_coordinator_restores_cancelled_placement_at_correct_place_with_existing_logbook(): void
+    {
+        $assignment = $this->assignment($this->lecturer, $this->fieldSupervisor);
+        $oldSelection = $assignment->selection;
+        $logbook = KpLogbook::create([
+            'kp_assignment_id' => $assignment->id,
+            'activity_date' => today()->toDateString(),
+            'activity_title' => 'Kegiatan KP',
+            'activity_description' => 'Catatan yang sudah disetujui.',
+            'status' => 'disetujui',
+            'validated_by' => $this->fieldUser->id,
+            'validated_at' => now(),
+        ]);
+        app(\App\Services\KpAssignmentService::class)->cancelAssignment($this->koordinator, $assignment, 'Tempat RSUD salah dicatat.');
+
+        $place = KpPlace::create(['name' => 'Buana Care', 'type' => 'apotek', 'status' => 'aktif']);
+        $quota = KpPlaceQuota::create(['kp_period_id' => $assignment->kp_period_id, 'kp_place_id' => $place->id, 'quota' => 2, 'is_open' => true]);
+        $newFieldUser = $this->makeUser('buana-restore@test.local', ['pembimbing_lapangan']);
+        $newField = FieldSupervisor::create(['user_id' => $newFieldUser->id, 'institution_name' => 'Buana Care', 'position' => 'Supervisor', 'status' => 'active']);
+
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/kp-assignments/'.$assignment->id)
+            ->assertOk()
+            ->assertSee('Pulihkan di Tempat KP yang Benar')
+            ->assertSee('Buana Care');
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->post('/management/kp-assignments/'.$assignment->id.'/restore-at-place', [
+                'kp_place_quota_id' => $quota->id,
+                'internal_supervisor_id' => $this->lecturer->id,
+                'field_supervisor_id' => $newField->id,
+                'reason' => 'Penempatan awal di RSUD salah, tempat sebenarnya Buana Care.',
+            ])->assertRedirect();
+
+        $assignment->refresh();
+        $this->assertSame('aktif', $assignment->status);
+        $this->assertSame($place->id, $assignment->kp_place_id);
+        $this->assertSame($this->lecturer->id, $assignment->internal_supervisor_id);
+        $this->assertSame($newField->id, $assignment->field_supervisor_id);
+        $this->assertSame($oldSelection->id, $assignment->selection->moved_from_selection_id);
+        $this->assertSame('dibatalkan', $oldSelection->fresh()->status);
+        $this->assertSame(1, $quota->filledCount());
+        $this->assertSame($assignment->id, $logbook->fresh()->kp_assignment_id);
+        $this->assertSame('disetujui', $logbook->fresh()->status);
+        $this->assertDatabaseHas('kp_assignment_logs', ['kp_assignment_id' => $assignment->id, 'action' => 'assignment_restored_at_correct_place']);
+        $this->assertDatabaseHas('kp_selection_logs', ['student_id' => $assignment->student_id, 'action' => 'selection_restored_for_assignment']);
+    }
+
+    public function test_cancelled_placement_restoration_rejects_full_quota_and_non_coordinator(): void
+    {
+        $assignment = $this->assignment($this->lecturer, $this->fieldSupervisor);
+        app(\App\Services\KpAssignmentService::class)->cancelAssignment($this->koordinator, $assignment, 'Tempat KP salah.');
+        $place = KpPlace::create(['name' => 'Buana Care', 'type' => 'apotek', 'status' => 'aktif']);
+        $quota = KpPlaceQuota::create(['kp_period_id' => $assignment->kp_period_id, 'kp_place_id' => $place->id, 'quota' => 0, 'is_open' => true]);
+        $payload = [
+            'kp_place_quota_id' => $quota->id,
+            'internal_supervisor_id' => $this->lecturer->id,
+            'field_supervisor_id' => $this->fieldSupervisor->id,
+            'reason' => 'Penempatan RSUD salah input.',
+        ];
+
+        $this->actingAs($this->admin)->withSession(['active_role' => 'admin'])
+            ->post('/management/kp-assignments/'.$assignment->id.'/restore-at-place', $payload)->assertForbidden();
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->post('/management/kp-assignments/'.$assignment->id.'/restore-at-place', $payload)->assertSessionHasErrors('kp_place_quota_id');
+
+        $this->assertSame('dibatalkan', $assignment->fresh()->status);
+        $this->assertSame(0, $quota->filledCount());
+    }
+
+    public function test_cancelled_placement_with_exam_request_cannot_be_restored_automatically(): void
+    {
+        $assignment = $this->assignment($this->lecturer, $this->fieldSupervisor);
+        app(\App\Services\KpAssignmentService::class)->cancelAssignment($this->koordinator, $assignment, 'Tempat KP salah.');
+        KpExamRequest::create(['kp_assignment_id' => $assignment->id, 'requested_by' => $this->mahasiswa->id, 'status' => 'draft']);
+        $place = KpPlace::create(['name' => 'Buana Care', 'type' => 'apotek', 'status' => 'aktif']);
+        $quota = KpPlaceQuota::create(['kp_period_id' => $assignment->kp_period_id, 'kp_place_id' => $place->id, 'quota' => 2, 'is_open' => true]);
+
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->post('/management/kp-assignments/'.$assignment->id.'/restore-at-place', [
+                'kp_place_quota_id' => $quota->id,
+                'internal_supervisor_id' => $this->lecturer->id,
+                'field_supervisor_id' => $this->fieldSupervisor->id,
+                'reason' => 'Penempatan RSUD salah input.',
+            ])->assertSessionHasErrors('assignment');
+
+        $this->assertSame('dibatalkan', $assignment->fresh()->status);
+        $this->assertSame(0, $quota->filledCount());
+    }
+
     public function test_student_and_supervisors_only_see_their_own_assignments_and_cancel_logs(): void
     {
         $assignment = $this->assignment($this->lecturer, $this->fieldSupervisor);

@@ -7,6 +7,7 @@ use App\Models\KpAssignment;
 use App\Models\KpPlaceFieldSupervisor;
 use App\Models\KpPlaceSelection;
 use App\Models\KpPlaceQuota;
+use App\Models\KpWaitingList;
 use App\Models\Lecturer;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -48,6 +49,83 @@ class KpAssignmentService
             ]);
             $this->syncPlaceFieldSupervisor($assignment, $fieldSupervisor, $actor);
             $this->logAssignment($actor, $assignment, 'assignment_place_corrected', $oldStatus, $assignment->status, $assignment->internal_supervisor_id, $assignment->internal_supervisor_id, $oldField, $fieldSupervisor->id, $note);
+
+            return $assignment->fresh();
+        });
+    }
+
+    public function restoreAtPlace(User $actor, KpAssignment $assignment, KpPlaceQuota $quota, Lecturer $lecturer, FieldSupervisor $fieldSupervisor, string $reason): KpAssignment
+    {
+        return DB::transaction(function () use ($actor, $assignment, $quota, $lecturer, $fieldSupervisor, $reason) {
+            $assignment = KpAssignment::query()->with(['place', 'selection', 'registration'])->lockForUpdate()->findOrFail($assignment->id);
+            if ($assignment->status !== 'dibatalkan') {
+                throw ValidationException::withMessages(['assignment' => 'Hanya penempatan yang dibatalkan yang dapat dipulihkan.']);
+            }
+            if (! $assignment->registration || $assignment->registration->kp_period_id !== $assignment->kp_period_id || $assignment->registration->student_id !== $assignment->student_id) {
+                throw ValidationException::withMessages(['assignment' => 'Pendaftaran asal tidak cocok dengan penempatan. Hubungi admin.']);
+            }
+            if ($assignment->examRequest()->exists() || $assignment->exam()->exists() || $assignment->scores()->exists() || $assignment->finalScore()->exists()) {
+                throw ValidationException::withMessages(['assignment' => 'Sidang atau nilai sudah tercatat. Pemulihan memerlukan pemeriksaan admin.']);
+            }
+            if ($assignment->selection && $assignment->selection->status === 'aktif') {
+                throw ValidationException::withMessages(['assignment' => 'Pilihan lama masih aktif. Hubungi admin sebelum pemulihan.']);
+            }
+            if (KpAssignment::query()->where('kp_period_id', $assignment->kp_period_id)->where('student_id', $assignment->student_id)->where('id', '!=', $assignment->id)->where('status', '!=', 'dibatalkan')->exists()
+                || KpPlaceSelection::query()->where('kp_period_id', $assignment->kp_period_id)->where('student_id', $assignment->student_id)->where('status', 'aktif')->exists()) {
+                throw ValidationException::withMessages(['assignment' => 'Mahasiswa sudah memiliki penempatan atau pilihan tempat aktif pada periode ini.']);
+            }
+            if ($quota->kp_place_id === $assignment->kp_place_id) {
+                throw ValidationException::withMessages(['kp_place_quota_id' => 'Pilih tempat KP baru yang berbeda dari penempatan yang dibatalkan.']);
+            }
+            $this->ensureInternalSupervisor($lecturer);
+            $this->ensureFieldSupervisor($fieldSupervisor);
+
+            $quota = KpPlaceQuota::query()->with('place')->lockForUpdate()->findOrFail($quota->id);
+            if ($quota->kp_period_id !== $assignment->kp_period_id || ! $quota->is_open) {
+                throw ValidationException::withMessages(['kp_place_quota_id' => 'Kuota tujuan harus terbuka pada periode yang sama.']);
+            }
+            if ($quota->remainingQuota() <= 0) {
+                throw ValidationException::withMessages(['kp_place_quota_id' => 'Kuota tujuan sudah penuh.']);
+            }
+
+            $oldPlace = $assignment->place;
+            $oldSelection = $assignment->selection;
+            $note = 'Pemulihan penempatan salah dari '.$oldPlace->name.' (ID '.$oldPlace->id.') ke '.$quota->place->name.' (ID '.$quota->kp_place_id.'). Alasan: '.$reason;
+            $selection = KpPlaceSelection::create([
+                'kp_period_id' => $assignment->kp_period_id,
+                'kp_registration_id' => $assignment->kp_registration_id,
+                'student_id' => $assignment->student_id,
+                'kp_place_id' => $quota->kp_place_id,
+                'kp_place_quota_id' => $quota->id,
+                'selected_at' => now(),
+                'selected_by' => $actor->id,
+                'status' => 'aktif',
+                'moved_from_selection_id' => $oldSelection?->id,
+                'active_key' => $assignment->kp_period_id.'-'.$assignment->student_id,
+                'note' => $note,
+            ]);
+
+            $lastCancellation = $assignment->logs()->where('action', 'assignment_cancelled')->latest('id')->first();
+            $assignment->update([
+                'kp_place_selection_id' => $selection->id,
+                'kp_place_id' => $quota->kp_place_id,
+                'internal_supervisor_id' => $lecturer->id,
+                'field_supervisor_id' => $fieldSupervisor->id,
+                'status' => $lastCancellation?->old_status === 'berjalan' ? 'berjalan' : 'aktif',
+                'active_key' => $assignment->kp_period_id.'-'.$assignment->student_id,
+                'note' => $note,
+                'integration_revision' => ((int) $assignment->integration_revision) + 1,
+            ]);
+            $this->syncPlaceFieldSupervisor($assignment, $fieldSupervisor, $actor);
+            $this->logAssignment($actor, $assignment, 'assignment_restored_at_correct_place', 'dibatalkan', $assignment->status, $lastCancellation?->old_internal_supervisor_id, $lecturer->id, $lastCancellation?->old_field_supervisor_id, $fieldSupervisor->id, $note);
+            $this->selectionService->logSelection($assignment->registration, $quota, $actor, 'selection_restored_for_assignment', 'success', $note, null, null, [
+                'from_selection_id' => $oldSelection?->id,
+                'to_selection_id' => $selection->id,
+                'assignment_id' => $assignment->id,
+            ]);
+            KpWaitingList::query()->where('kp_period_id', $assignment->kp_period_id)->where('student_id', $assignment->student_id)
+                ->update(['status' => 'sudah_memilih', 'resolved_at' => now()]);
+            $this->outbox->enqueueSupervisorAssigned($assignment->fresh(['student.user', 'period']), $lecturer);
 
             return $assignment->fresh();
         });
