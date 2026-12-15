@@ -54,6 +54,13 @@
                         <button class="mt-3 w-full rounded-xl bg-blue-700 px-4 py-2 text-sm font-bold text-white">Kembalikan untuk Perbaikan</button>
                     </form>
                 </div>
+            @elseif(auth()->user()->hasRole('koordinator_kp') && session('active_role') === 'koordinator_kp')
+                <form method="POST" action="{{ route('management.post-exam-reports.revoke-approval', $report) }}" class="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4" onsubmit="return confirm('Batalkan persetujuan dokumen ini? Akses nilai dan syarat TA akan tertahan hingga disetujui ulang.')">
+                    @csrf
+                    <label for="revoke-note-{{ $report->id }}" class="text-sm font-semibold text-amber-900">Alasan pembatalan persetujuan</label>
+                    <textarea id="revoke-note-{{ $report->id }}" name="review_note" rows="2" minlength="10" maxlength="2000" required class="mt-2 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm" placeholder="Jelaskan bagian dokumen yang perlu diperbaiki"></textarea>
+                    <button class="mt-2 rounded-lg border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900">Batalkan Persetujuan / Minta Revisi</button>
+                </form>
             @endif
         </section>
     @empty

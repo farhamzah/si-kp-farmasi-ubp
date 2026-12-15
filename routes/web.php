@@ -199,6 +199,7 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('post-exam-reports/{report}/download', [ManagementPostExamReportController::class, 'download'])->name('post-exam-reports.download');
             Route::post('post-exam-reports/{report}/approve', [ManagementPostExamReportController::class, 'approve'])->name('post-exam-reports.approve');
             Route::post('post-exam-reports/{report}/revision', [ManagementPostExamReportController::class, 'revision'])->name('post-exam-reports.revision');
+            Route::post('post-exam-reports/{report}/revoke-approval', [ManagementPostExamReportController::class, 'revokeApproval'])->name('post-exam-reports.revoke-approval');
             Route::get('exam-requests', [ManagementExamRequestController::class, 'index'])->name('exam-requests.index');
             Route::post('exam-requests/candidates/{assignment}', [ManagementExamRequestController::class, 'enqueue'])->name('exam-requests.candidates.enqueue');
             Route::get('exam-requests/{examRequest}', [ManagementExamRequestController::class, 'show'])->name('exam-requests.show');

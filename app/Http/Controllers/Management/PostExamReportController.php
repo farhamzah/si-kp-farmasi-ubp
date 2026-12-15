@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Management;
 
 use App\Http\Controllers\Controller;
 use App\Models\KpPostExamReport;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -48,6 +50,9 @@ class PostExamReportController extends Controller
 
     public function revision(Request $request, KpPostExamReport $report): RedirectResponse
     {
+        if ($report->status === KpPostExamReport::STATUS_APPROVED) {
+            throw ValidationException::withMessages(['review_note' => 'Gunakan Batalkan Persetujuan untuk dokumen yang sudah disetujui.']);
+        }
         $data = $request->validate(['review_note' => ['required', 'string', 'max:2000']]);
         $report->update([
             'status' => KpPostExamReport::STATUS_REVISION,
@@ -58,6 +63,36 @@ class PostExamReportController extends Controller
         ]);
 
         return back()->with('status', 'Dokumen dikembalikan kepada mahasiswa untuk diperbaiki.');
+    }
+
+    public function revokeApproval(Request $request, KpPostExamReport $report): RedirectResponse
+    {
+        abort_unless($request->user()->hasRole('koordinator_kp') && $request->session()->get('active_role') === 'koordinator_kp', 403);
+        $data = $request->validate(['review_note' => ['required', 'string', 'min:10', 'max:2000']]);
+
+        DB::transaction(function () use ($request, $report, $data): void {
+            $report = KpPostExamReport::query()->lockForUpdate()->findOrFail($report->id);
+            if ($report->status !== KpPostExamReport::STATUS_APPROVED) {
+                throw ValidationException::withMessages(['review_note' => 'Persetujuan dokumen ini sudah tidak aktif.']);
+            }
+
+            $report->update([
+                'status' => KpPostExamReport::STATUS_REVISION,
+                'reviewed_by' => $request->user()->id,
+                'reviewed_at' => now(),
+                'review_note' => $data['review_note'],
+                'approved_at' => null,
+            ]);
+            $report->logs()->create([
+                'user_id' => $request->user()->id,
+                'action' => 'approval_revoked',
+                'from_status' => KpPostExamReport::STATUS_APPROVED,
+                'to_status' => KpPostExamReport::STATUS_REVISION,
+                'note' => $data['review_note'],
+            ]);
+        });
+
+        return back()->with('status', 'Persetujuan dibatalkan. Akses nilai dan syarat TA kembali tertahan sampai dokumen disetujui ulang.');
     }
 
     public function preview(KpPostExamReport $report): StreamedResponse

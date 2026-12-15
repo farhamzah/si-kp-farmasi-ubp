@@ -35,6 +35,11 @@ class KpPostExamReport extends Model
         return $this->belongsTo(User::class, 'reviewed_by');
     }
 
+    public function logs()
+    {
+        return $this->hasMany(KpPostExamReportLog::class, 'kp_post_exam_report_id');
+    }
+
     public function hasDocument(): bool
     {
         return filled($this->file_path) || filled($this->document_url);

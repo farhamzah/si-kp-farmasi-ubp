@@ -363,6 +363,66 @@ class StudentScoreVisibilityTest extends TestCase
             ->assertSee('Nilai Akhir KP');
     }
 
+    public function test_coordinator_can_revoke_post_exam_approval_and_student_score_closes_immediately(): void
+    {
+        $this->period->update(['score_visible_to_students' => true]);
+        config()->set('ta_integration.status_token', 'shared-test-token');
+        $report = $this->assignment->postExamReport;
+
+        $this->actingAs($this->mahasiswa)->withSession(['active_role' => 'mahasiswa'])
+            ->get('/mahasiswa/nilai')->assertOk()->assertSee('Nilai Akhir KP');
+        $this->withToken('shared-test-token')
+            ->getJson('/api/internal/v1/ta-eligibility/'.$this->student->nim)
+            ->assertOk()->assertJsonPath('data.eligible', true);
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/post-exam-reports?status=disetujui')->assertOk()->assertSee('Batalkan Persetujuan / Minta Revisi');
+
+        $this->actingAs($this->mahasiswa)->withSession(['active_role' => 'mahasiswa'])
+            ->post('/management/post-exam-reports/'.$report->id.'/revoke-approval', ['review_note' => 'Halaman pengesahan belum ditandatangani.'])
+            ->assertForbidden();
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->post('/management/post-exam-reports/'.$report->id.'/revoke-approval', ['review_note' => 'Pendek.'])
+            ->assertSessionHasErrors('review_note');
+
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->post('/management/post-exam-reports/'.$report->id.'/revoke-approval', ['review_note' => 'Halaman pengesahan belum ditandatangani.'])
+            ->assertRedirect();
+
+        $report->refresh();
+        $this->assertSame(KpPostExamReport::STATUS_REVISION, $report->status);
+        $this->assertNull($report->approved_at);
+        $this->assertSame('https://drive.google.com/example-post-exam-report', $report->document_url);
+        $this->assertTrue($report->canBeEditedByStudent());
+        $this->assertDatabaseHas('kp_post_exam_report_logs', [
+            'kp_post_exam_report_id' => $report->id,
+            'user_id' => $this->koordinator->id,
+            'action' => 'approval_revoked',
+            'from_status' => KpPostExamReport::STATUS_APPROVED,
+            'to_status' => KpPostExamReport::STATUS_REVISION,
+        ]);
+
+        $this->actingAs($this->mahasiswa)->withSession(['active_role' => 'mahasiswa'])
+            ->get('/mahasiswa/nilai')->assertOk()->assertDontSee('Nilai Akhir KP');
+        $this->withToken('shared-test-token')
+            ->getJson('/api/internal/v1/ta-eligibility/'.$this->student->nim)
+            ->assertOk()
+            ->assertJsonPath('data.eligible', false)
+            ->assertJsonPath('data.post_exam_report_status', KpPostExamReport::STATUS_REVISION);
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->post('/management/post-exam-reports/'.$report->id.'/revoke-approval', ['review_note' => 'Persetujuan sudah dibatalkan sebelumnya.'])
+            ->assertSessionHasErrors('review_note');
+
+        $this->actingAs($this->mahasiswa)->withSession(['active_role' => 'mahasiswa'])
+            ->post('/mahasiswa/laporan-akhir/dokumen-pascasidang', [
+                'document_url' => 'https://drive.google.com/file/d/revised-post-exam-report/view',
+            ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('kp_post_exam_reports', [
+            'id' => $report->id,
+            'status' => KpPostExamReport::STATUS_WAITING,
+            'version' => 2,
+        ]);
+    }
+
     public function test_student_submits_post_exam_report_as_google_drive_file_link(): void
     {
         $this->actingAs($this->mahasiswa)->withSession(['active_role' => 'mahasiswa'])
