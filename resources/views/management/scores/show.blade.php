@@ -29,9 +29,12 @@
                 <p class="text-sm text-slate-500">{{ $assignment->student->nim }} - {{ $assignment->place->name }}</p>
             </div>
             <div class="rounded-3xl bg-slate-950 px-6 py-4 text-right text-white">
-                <p class="text-xs font-black uppercase tracking-widest text-cyan-200">Nilai akhir</p>
+                <p class="text-xs font-black uppercase tracking-widest text-cyan-200">{{ $assignment->finalScore ? 'Nilai akhir' : 'Pratinjau nilai akhir' }}</p>
                 <p class="mt-1 text-4xl font-black">{{ $assignment->finalScore?->final_score ?? $breakdown['final_score'] }}</p>
                 <p class="text-sm font-bold text-slate-300">Grade {{ $assignment->finalScore?->final_grade ?? '-' }}</p>
+                @unless($assignment->finalScore)
+                    <p class="mt-2 max-w-56 text-xs leading-5 text-slate-300">Belum difinalisasi koordinator. Angka ini belum menjadi nilai resmi.</p>
+                @endunless
             </div>
         </div>
     </section>

@@ -13,7 +13,7 @@ class KpCompletionReportService
 {
     public const MISSING_OPTIONS = [
         'scores_incomplete' => 'Nilai penilai belum lengkap',
-        'final_score_not_calculated' => 'Nilai akhir belum dihitung',
+        'final_score_not_calculated' => 'Nilai akhir belum difinalisasi koordinator',
         'final_score_not_published' => 'Nilai akhir belum dipublikasikan',
         'exam_completed' => 'Sidang KP belum selesai',
         'final_report_approved' => 'Laporan final belum disetujui',

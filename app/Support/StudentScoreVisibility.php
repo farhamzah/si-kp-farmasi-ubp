@@ -21,7 +21,7 @@ class StudentScoreVisibility
         $requirements = $this->requirements($assignment);
 
         if (! $assignment->finalScore) {
-            return $this->result(false, 'not_calculated', $override, $requirements, 'Nilai akhir belum dihitung.');
+            return $this->result(false, 'not_calculated', $override, $requirements, 'Nilai akhir belum difinalisasi oleh Koordinator KP.');
         }
 
         if (! $assignment->finalScore->isVisibleToStudent()) {

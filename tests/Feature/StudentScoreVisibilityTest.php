@@ -412,6 +412,30 @@ class StudentScoreVisibilityTest extends TestCase
             ->assertDontSee($this->student->nim);
     }
 
+    public function test_unfinalized_score_is_labeled_as_preview_in_detail_and_coordinator_task_in_report(): void
+    {
+        $this->assignment->finalScore->delete();
+        $url = '/management/scores/completion?period='.$this->period->id;
+
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/scores/'.$this->assignment->id)
+            ->assertOk()
+            ->assertSee('Pratinjau nilai akhir')
+            ->assertSee('Angka ini belum menjadi nilai resmi.')
+            ->assertSee('Nilai akhir belum difinalisasi oleh Koordinator KP.');
+
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get($url)
+            ->assertOk()
+            ->assertSee($this->student->nim)
+            ->assertSee('Nilai akhir belum difinalisasi koordinator');
+
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/scores/completion/preview?period='.$this->period->id)
+            ->assertOk()
+            ->assertSee('Nilai akhir belum difinalisasi koordinator');
+    }
+
     public function test_coordinator_can_revoke_post_exam_approval_and_student_score_closes_immediately(): void
     {
         $this->period->update(['score_visible_to_students' => true]);
