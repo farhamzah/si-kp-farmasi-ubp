@@ -363,6 +363,55 @@ class StudentScoreVisibilityTest extends TestCase
             ->assertSee('Nilai Akhir KP');
     }
 
+    public function test_completion_report_lists_all_missing_steps_and_exports_filtered_results(): void
+    {
+        $this->assignment->finalScore->update(['status' => 'calculated']);
+        $this->assignment->postExamReport->update(['status' => KpPostExamReport::STATUS_REVISION, 'approved_at' => null]);
+        $this->assignment->examRequest->update(['payment_proof_status' => KpExamRequest::PAYMENT_PROOF_PENDING]);
+        KpQuestionnaire::create([
+            'kp_period_id' => $this->period->id,
+            'title' => 'Kuisioner Mahasiswa KP',
+            'audience' => KpQuestionnaire::AUDIENCE_STUDENT,
+            'status' => 'aktif',
+        ]);
+
+        $url = '/management/scores/completion?period='.$this->period->id;
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get($url)->assertOk()
+            ->assertSee($this->student->nim)
+            ->assertSee('Nilai akhir belum dipublikasikan')
+            ->assertSee('Dokumen pascasidang belum disetujui')
+            ->assertSee('Kuisioner KP belum diisi')
+            ->assertSee('Bukti pembayaran belum disetujui');
+
+        $filtered = '?period='.$this->period->id.'&missing=student_questionnaire_submitted';
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/scores/completion/preview'.$filtered)->assertOk()->assertSee($this->student->nim);
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/scores/completion/download/pdf'.$filtered)->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')->assertDownload();
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/scores/completion/download/excel'.$filtered)->assertOk()->assertDownload();
+        $this->actingAs($this->mahasiswa)->withSession(['active_role' => 'mahasiswa'])
+            ->get('/management/scores/completion/download/excel'.$filtered)->assertForbidden();
+
+        $this->assignment->update(['status' => 'dibatalkan', 'active_key' => null]);
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get($url)->assertOk()->assertDontSee($this->student->nim);
+    }
+
+    public function test_completion_report_does_not_mark_period_access_as_student_deficit(): void
+    {
+        $this->assertFalse($this->period->score_visible_to_students);
+
+        $this->actingAs($this->koordinator)->withSession(['active_role' => 'koordinator_kp'])
+            ->get('/management/scores/completion?period='.$this->period->id)
+            ->assertOk()
+            ->assertSee('0 mahasiswa belum lengkap')
+            ->assertSee('Akses nilai periode masih ditutup')
+            ->assertDontSee($this->student->nim);
+    }
+
     public function test_coordinator_can_revoke_post_exam_approval_and_student_score_closes_immediately(): void
     {
         $this->period->update(['score_visible_to_students' => true]);

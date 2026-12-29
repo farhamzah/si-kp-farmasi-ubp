@@ -55,6 +55,7 @@ use App\Http\Controllers\Management\QuestionnaireResultController;
 use App\Http\Controllers\Management\RecapController;
 use App\Http\Controllers\Management\ScoreLogController;
 use App\Http\Controllers\Management\ScoreMonitoringController;
+use App\Http\Controllers\Management\KpCompletionReportController;
 use App\Http\Controllers\Management\SelectionLogController;
 use App\Http\Controllers\Management\WaitingListController;
 use App\Http\Controllers\ProfileController;
@@ -240,6 +241,9 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::get('orientation-tests', [OrientationTestResultController::class, 'index'])->name('orientation-tests.index');
             Route::get('orientation-tests/{attempt}', [OrientationTestResultController::class, 'show'])->name('orientation-tests.show');
             Route::get('scores', [ScoreMonitoringController::class, 'index'])->name('scores.index');
+            Route::get('scores/completion', [KpCompletionReportController::class, 'index'])->name('scores.completion.index');
+            Route::get('scores/completion/preview', [KpCompletionReportController::class, 'preview'])->name('scores.completion.preview');
+            Route::get('scores/completion/download/{format}', [KpCompletionReportController::class, 'download'])->name('scores.completion.download');
             Route::get('scores/students/preview', [ScoreMonitoringController::class, 'studentPreview'])->name('scores.students.preview');
             Route::get('scores/students/download/{format}', [ScoreMonitoringController::class, 'studentDownload'])->name('scores.students.download');
             Route::get('scores/pending/preview', [ScoreMonitoringController::class, 'pendingPreview'])->name('scores.pending.preview');

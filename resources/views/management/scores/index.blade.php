@@ -166,6 +166,10 @@
     @endif
 
     @if($activeSection === 'students')
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 py-2">
+            <p class="text-sm font-semibold text-slate-700">Rekap tindak lanjut mahasiswa</p>
+            <a href="{{ route('management.scores.completion.index', array_filter(['period' => $selectedPeriod?->id])) }}" class="inline-flex min-h-10 items-center rounded-lg border border-cyan-200 bg-white px-4 py-2 text-sm font-semibold text-cyan-700">Lihat Rekap Belum Lengkap</a>
+        </div>
         <section class="overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-slate-100">
         @php
             $studentReportQuery = array_filter(['period' => $selectedPeriod?->id, 'q' => $filters['q'] ?? null]);
